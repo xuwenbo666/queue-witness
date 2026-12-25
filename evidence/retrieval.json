@@ -1,0 +1,97 @@
+[
+  [
+    "overlapping urgent offer",
+    "overlap.md",
+    "consistent"
+  ],
+  [
+    "finished urgent offer",
+    "barrier.md",
+    "impossible"
+  ],
+  [
+    "equal priority reverse delivery",
+    "ties.md",
+    "consistent"
+  ],
+  [
+    "duplicate removal consumers",
+    "double.md",
+    "impossible"
+  ],
+  [
+    "peek shared observation",
+    "peek.md",
+    "consistent"
+  ],
+  [
+    "stale peek after drain",
+    "late.md",
+    "impossible"
+  ],
+  [
+    "waiting take before producer",
+    "waiting.md",
+    "consistent"
+  ],
+  [
+    "null poll during enqueue",
+    "empty.md",
+    "consistent"
+  ],
+  [
+    "null result after enqueue",
+    "lost.md",
+    "impossible"
+  ],
+  [
+    "final peek contradiction",
+    "cycle.md",
+    "impossible"
+  ],
+  [
+    "greedy replay trap",
+    "backtrack.md",
+    "consistent"
+  ],
+  [
+    "inconsistent snapshot window",
+    "split.md",
+    "impossible"
+  ],
+  [
+    "comparator stability",
+    "ties.md",
+    "body lookup"
+  ],
+  [
+    "removal consumers",
+    "double.md",
+    "body lookup"
+  ],
+  [
+    "unlogged consumers exceptions",
+    "lost.md",
+    "body lookup"
+  ],
+  [
+    "short poll delay",
+    "backtrack.md",
+    "body lookup"
+  ],
+  [
+    "observation schedule",
+    "split.md",
+    "body lookup"
+  ],
+  [
+    "stale removal",
+    "late.md",
+    "body lookup"
+  ],
+  [
+    "priority inversion",
+    "overlap.md",
+    "body lookup"
+  ]
+]

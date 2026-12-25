@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>Queue Witness · Replay lab</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f6f7f4,#141919);--ink:light-dark(#172f35,#ebf0ed);--soft:light-dark(#52676b,#afc2c6);--line:light-dark(#d2dbda,#334547);--ok:light-dark(#006551,#60e2b8);--bad:light-dark(#a73618,#ff9c7d);--offer:light-dark(#167a76,#40c7bd);--poll:light-dark(#5665ae,#a4adff);--font:ui-monospace,Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:860px;padding:clamp(16px,4vw,42px);margin:auto}
+header,section,nav,.trace,footer{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{font:600 13px var(--font);letter-spacing:.07em;padding-bottom:18px;border-bottom:1px solid var(--line)}
+small,footer,summary{color:var(--soft);font-size:13px}h1{font-size:clamp(25px,4vw,37px);line-height:1.15;letter-spacing:-.035em;margin:28px 0 9px}
+p{max-width:72ch;margin:6px 0 14px}nav{margin:22px 0 18px}button,select{font:500 15px system-ui;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:10px 13px;max-width:100%;min-height:44px;cursor:pointer}
+button:hover,select:hover{border-color:var(--ink)}button[aria-pressed=true]{color:var(--bg);background:var(--ink);border-color:var(--ink)}
+.pair{display:flex;gap:6px;flex-wrap:wrap}select{flex:1;min-width:min(100%,245px)}
+figure{margin:0 0 20px;background:color-mix(in srgb,var(--ink) 3%,var(--bg));border-radius:10px;padding:14px 21px}
+.row{display:grid;grid-template-columns:205px 1fr;align-items:center;gap:16px;min-height:51px;font:14px var(--font)}
+.row:first-child{min-height:30px;font-size:12px;color:var(--soft)}.row+.row{border-top:1px solid var(--line)}
+.axis,.track{position:relative;height:24px}.axis span{position:absolute;transform:translate(-50%,4px)}
+.bar{position:absolute;top:6px;line-height:12px;border-radius:4px;height:12px;background:var(--offer)}.bar.read{background:var(--poll)}
+.track{display:flex;justify-content:space-between}.tick{width:1px;height:100%;background:var(--line)}
+.row b{display:inline-block;margin-right:10px;color:var(--soft);font-size:12px}
+.trace{margin-top:12px;gap:4px 14px}.trace span{font:14px var(--font);color:var(--soft)}strong{font-size:23px;letter-spacing:-.02em;color:var(--ok)}strong.no{color:var(--bad)}
+output{font:15px/1.6 var(--font);display:block;margin:10px 0;overflow-wrap:anywhere}
+footer{border-top:1px solid var(--line);padding-top:17px;margin-top:24px}
+details{width:100%}summary{cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.65 var(--font)}
+@media(max-width:620px){.row{grid-template-columns:1fr;gap:0;padding:9px 0}.row:first-child{display:none}.row:nth-child(2){border:0}.row:not(:first-child) .track{margin:4px 4px 0}.row b{margin-right:8px}figure{padding:8px 14px}nav{gap:9px}.pair{width:100%}button{flex:auto}select{font-size:16px}.trace{gap:7px}main{padding:17px}}
+</style>
+<main>
+<header><span>QUEUE WITNESS</span><small>Offline replay lab</small></header>
+<h1>Can the log be right?</h1>
+<p>Compare a poll that overlaps an urgent offer with one that starts later. Lower numbers win. Ties can go either way.</p>
+<nav aria-label="Trace selection">
+<div class="pair"><button id="overlap">Overlap</button><button id="barrier">After return</button></div>
+<select id="choices" aria-label="Choose a synthetic trace"></select>
+</nav>
+<figure aria-label="Call intervals in recorded event order" id="timeline"></figure>
+<div aria-live="polite">
+<div class="trace"><strong id="verdict"></strong><span id="path"></span></div>
+<output id="witness"></output><p id="why"></p>
+</div>
+<footer>
+<details><summary>Trace input and retrieval evidence</summary><pre id="raw"></pre>
+<p>Run npm run verify in the extracted project to verify the two receipt bundles. The checker here evaluates the calls directly. This page does not verify receipts.</p></details>
+<span>Initially empty · completed calls only</span><span>12 synthetic cases</span>
+</footer>
+</main>
+<script>
+'use strict'
+function check(calls) {
+  if (!Array.isArray(calls) || calls.length > 16) throw Error('Expected 0 to 16 completed calls')
+  const stamps = new Set(), tickets = new Set()
+  const id = s => typeof s === 'string' && /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/.test(s)
+  for (const c of calls) {
+    if (!Array.isArray(c)) throw Error('Each call is an array')
+    const [start, end, op, ticket, rank] = c
+    if (![start,end].every(Number.isSafeInteger) || start >= end || stamps.has(start) || stamps.has(end))
+      throw Error('Use unique integer event positions, start before end')
+    stamps.add(start).add(end)
+    if (op === 'offer') {
+      if (c.length !== 5 || !id(ticket) || tickets.has(ticket) || !Number.isSafeInteger(rank))
+        throw Error('Expected a fresh ticket and a safe integer priority')
+      tickets.add(ticket)
+    } else if (!['peek','poll','take'].includes(op) || c.length !== 4 ||
+               !(id(ticket) || (op !== 'take' && ticket === null))) {
+      throw Error('Expected poll/peek with ticket or null, or a completed take with a ticket')
+    }
+  }
+  const all = (1 << calls.length) - 1
+  const required = calls.map(([s]) => calls.reduce((mask, [,e], j) => e < s ? mask | (1 << j) : mask, 0))
+  // An executed set fixes live membership: every successful removal names its one ticket.
+  // This makes a mask a complete memo key even for overlapping peeks and tied offers.
+  const seen = new Set()
+  let deepest = null
+  function visit(mask, live, prefix) {
+    if (mask === all) return prefix
+    if (seen.has(mask)) return null
+    seen.add(mask)
+    const blocked = []
+    const best = Math.min(...live.values())
+    const head = [...live.keys()].filter(t => live.get(t) === best)
+    for (let i=0; i<calls.length; i++) {
+      if ((mask & (1 << i)) || (required[i] & ~mask)) continue
+      const [, , op, ticket, rank] = calls[i]
+      if (op !== 'offer' && !(ticket === null ? live.size === 0 : head.includes(ticket))) {
+        blocked.push({call:i, observed:ticket, allowed:head.length ? head : (op==='take' ? [] : [null])})
+        continue
+      }
+      const next = new Map(live)
+      if (op === 'offer') next.set(ticket,rank)
+      else if (op !== 'peek' && ticket !== null) next.delete(ticket)
+      const answer = visit(mask | (1 << i), next, [...prefix,i])
+      if (answer) return answer
+    }
+    if (!deepest || prefix.length > deepest.prefix.length) deepest = {prefix, blocked}
+    return null
+  }
+  const order = visit(0, new Map(), [])
+  return order ? {legal:true, order} : {legal:false, exhausted:seen.size, example:deepest}
+}
+const {cases,pin,receipts}={"cases":[{"name":"overlap","query":"overlapping urgent offer","legal":true,"calls":[[1,2,"offer","slow",9],[3,7,"offer","urgent",1],[4,8,"poll","slow"],[9,10,"poll","urgent"]],"explanation":"A later response does not force the poll to run second. It can take slow during the offer. Look for the invocation boundary before reporting a priority inversion."},{"name":"barrier","query":"finished urgent offer","legal":false,"calls":[[1,2,"offer","slow",9],[3,7,"offer","urgent",1],[8,9,"poll","slow"],[10,11,"poll","urgent"]],"explanation":"Now the offer has returned before the first poll even starts. Both tickets must be live and urgent has the smaller number. Check for a missing removal or an incorrect comparator."},{"name":"ties","query":"equal priority reverse delivery","legal":true,"calls":[[1,2,"offer","one",2],[3,4,"offer","two",2],[5,6,"poll","two"],[7,8,"poll","one"]],"explanation":"A tied minimum can be any ticket at that rank. FIFO stability needs an explicit secondary key. Check the comparator contract before reporting unfairness."},{"name":"double","query":"duplicate removal consumers","legal":false,"calls":[[1,2,"offer","job",4],[3,6,"poll","job"],[4,5,"take","job"]],"explanation":"Even if two consumers overlap, one removes the only job first. The second cannot return it. Ensure IDs distinguish repeated offers of the same payload."},{"name":"peek","query":"peek shared observation","legal":true,"calls":[[1,2,"offer","job",4],[3,6,"peek","job"],[4,5,"poll","job"],[7,8,"peek",null]],"explanation":"The peek observes without consuming. Although it returns last, it may have observed the job before the poll removed it."},{"name":"late","query":"stale peek after drain","legal":false,"calls":[[1,2,"offer","job",4],[3,4,"poll","job"],[5,6,"peek","job"]],"explanation":"The last observation starts after removal completed. Check whether the log joined two queue instances or reused a ticket."},{"name":"waiting","query":"waiting take before producer","legal":true,"calls":[[1,4,"take","later"],[2,3,"offer","later",3]],"explanation":"A blocking call can begin on an empty queue. The successful offer happens within its lifetime. A pending take without a response lies outside this model."},{"name":"empty","query":"null poll during enqueue","legal":true,"calls":[[1,3,"offer","msg",2],[2,4,"poll",null],[5,6,"poll","msg"]],"explanation":"Returning null is consistent with a poll just before the concurrent enqueue. Sorting responses alone would manufacture a failure."},{"name":"lost","query":"null result after enqueue","legal":false,"calls":[[1,2,"offer","msg",2],[3,4,"poll",null]],"explanation":"A successful insertion precedes the empty claim. No removal intervenes. Audit exceptions, timeouts and unlogged consumers before blaming the implementation."},{"name":"cycle","query":"final peek contradiction","legal":false,"calls":[[1,2,"offer","low",9],[3,4,"offer","high",1],[5,9,"poll","low"],[6,10,"poll","high"],[7,8,"peek","low"],[11,12,"peek","high"]],"explanation":"Both removals complete before the last peek begins. Even a valid middle observation cannot make that last peek return a removed ticket. Replaying just a prefix can hide this problem."},{"name":"backtrack","query":"greedy replay trap","legal":true,"calls":[[1,9,"offer","fast",1],[2,3,"offer","slow",8],[4,5,"peek","slow"],[6,7,"poll","fast"],[10,11,"take","slow"]],"explanation":"Committing the first invocation immediately makes the peek fail. Delay that insertion until after the peek but before the short poll. A local first-fit decision is insufficient."},{"name":"split","query":"inconsistent snapshot window","legal":false,"calls":[[1,2,"offer","a",5],[3,10,"offer","b",1],[4,5,"peek","b"],[6,7,"peek","a"]],"explanation":"The first peek forces the long offer before it. The second peek must still find b because nothing removes it. Each observation alone is possible, yet the same schedule must satisfy both."}],"pin":{"sha256":"31e7c9a5dc6cbe20570d7e976ce73ea445cd256c6972d63b335167ce36407f23","stateRoot":"sha256-f5ad1ac9145b048cabec36af372c4975457944f36287fa63e2459a08e054086e","bytes":17467,"chunks":12},"receipts":{"overlap":"qr_b358e2901f95453da5ced1fb","barrier":"qr_923984ff307e44c38c25503b"}}
+const el=id=>document.getElementById(id)
+const show=value=>value===null?'null':value
+const make=(tag,text,cls)=>{const x=document.createElement(tag);x.textContent=text;x.className=cls;return x}
+const picker=el('choices')
+for (const [i,c] of cases.entries()) picker.add(new Option(String(i+1).padStart(2,'0')+'  '+c.query,c.name))
+function render(name){
+  const c=cases.find(it=>it.name===name)
+  const result=check(c.calls)
+  picker.value=name
+  for(const button of ['overlap','barrier']) el(button).setAttribute('aria-pressed',String(button===name))
+  const last=Math.max(...c.calls.map(call=>call[1]))
+  const pct=t=>100*(t-1)/(last-1)+'%'
+  const plot=el('timeline')
+  plot.replaceChildren()
+  const first=make('div','','row'), axis=make('div','','axis')
+  for(let i=1;i<=last;i++){
+    const t=make('span',i,'')
+    t.style.left=pct(i)
+    axis.append(t)
+  }
+  first.append('Event position',axis)
+  plot.append(first)
+  for(const [i,[a,b,op,id,rank]] of c.calls.entries()){
+    const row=make('div','','row'),label=make('span','','')
+    const opText=op==='offer'?'offer('+id+', '+rank+')':op+' → '+show(id)
+    label.append(make('b','#'+i,''),opText)
+    const track=make('div','','track')
+    for(let k=1;k<=last;k++)track.append(make('i','','tick'))
+    const bar=make('i','','bar'+(op==='offer'?'':' read'))
+    bar.style.left=pct(a)
+    bar.style.width=pct(b-a+1)
+    track.append(bar)
+    row.setAttribute('aria-label',opText+', starts '+a+', finishes '+b)
+    row.append(label,track)
+    plot.append(row)
+  }
+  el('verdict').textContent=result.legal?'Consistent':'Impossible'
+  el('verdict').className=result.legal?'':'no'
+  el('path').textContent=result.legal?'One legal order':result.exhausted+' prefix sets exhausted'
+  if(result.legal) el('witness').textContent=result.order.map(i=>'#'+i).join(' → ')
+  else{
+    const d=result.example, f=d.blocked[0]
+    const allowed=f.allowed.length?f.allowed.map(show).join(' or '):'no return yet'
+    el('witness').textContent='One dead end after '+d.prefix.map(i=>'#'+i).join(' → ')+'. Call #'+f.call+' gave '+show(f.observed)+'. The model permits '+allowed+'.'
+  }
+  el('why').textContent=c.explanation
+  el('raw').textContent=c.calls.map(row=>JSON.stringify(row)).join('\n')+
+    '\n\nQuery: '+c.query+'\nSource: notes/'+c.name+'.md\n'+
+    (receipts[name]?'Receipt: '+receipts[name]:'Included in MCP retrieval tests')+'\nImage SHA-256: '+pin.sha256
+}
+picker.onchange=()=>render(picker.value)
+el('overlap').onclick=()=>render('overlap')
+el('barrier').onclick=()=>render('barrier')
+render('overlap')
+</script>
+</html>
